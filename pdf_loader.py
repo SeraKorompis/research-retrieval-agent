@@ -1,0 +1,89 @@
+"""Load a collection directory of PDFs (with optional refs.bib metadata) into chunks.
+
+PDF filename == BibTeX key == doc_id, e.g. collections/papers/smith2021.pdf
+matches a `@article{smith2021, ...}` entry in collections/papers/refs.bib.
+A PDF without a matching entry still gets ingested, using the filename as its
+title - this is what lets you drop a PDF in and add its refs.bib entry later.
+"""
+
+import re
+from pathlib import Path
+
+import bibtexparser
+import pymupdf
+
+from chunking import chunk_text
+
+
+def load_bibtex(bib_path: Path) -> dict:
+    """Return {bibtex_key: {title, authors, date, arxiv_id}}."""
+    if not bib_path.exists():
+        print(f"  no {bib_path} - PDF metadata will come from filenames only")
+        return {}
+
+    library = bibtexparser.parse_file(str(bib_path))
+    meta = {}
+    for entry in library.entries:
+        fields = {k.lower(): str(v.value) for k, v in entry.fields_dict.items()}
+        year = fields.get("year", "").strip()
+        meta[entry.key] = {
+            "title": clean_bib(fields.get("title", entry.key)),
+            "authors": clean_bib(fields.get("author", "Unknown")),
+            "date": year or None,
+            "arxiv_id": fields.get("eprint") or None,
+        }
+    return meta
+
+
+def clean_bib(s: str) -> str:
+    """Remove BibTeX braces and squash whitespace."""
+    return re.sub(r"\s+", " ", s.replace("{", "").replace("}", "")).strip()
+
+
+def clean_text(text: str) -> str:
+    text = re.sub(r"-\n(\w)", r"\1", text)   # re-join words hyphenated across lines
+    text = re.sub(r"\s+", " ", text)          # collapse newlines/spaces
+    return text.strip()
+
+
+def extract_pages(pdf_path: Path) -> list[tuple[int, str]]:
+    """Return [(page_number, text), ...] with 1-based page numbers."""
+    pages = []
+    with pymupdf.open(pdf_path) as doc:
+        for i, page in enumerate(doc, start=1):
+            text = clean_text(page.get_text())
+            if len(text) > 50:               # skip blank/figure-only pages
+                pages.append((i, text))
+    return pages
+
+
+def load_pdf_collection(collection_dir: Path, collection: str) -> list[dict]:
+    bib_meta = load_bibtex(collection_dir / "refs.bib")
+    chunks = []
+
+    for pdf in sorted(collection_dir.glob("*.pdf")):
+        doc_id = pdf.stem
+        info = bib_meta.get(doc_id)
+        if info is None:
+            print(f"  ! {pdf.name}: no BibTeX entry with key '{doc_id}', using filename")
+            info = {"title": doc_id, "authors": "Unknown", "date": None, "arxiv_id": None}
+
+        n_before = len(chunks)
+        for page_num, page_text in extract_pages(pdf):
+            location = f"p{page_num}"
+            for idx, c in enumerate(chunk_text(page_text)):
+                chunks.append({
+                    "chunk_id": f"{collection}/{doc_id}/{location}/{idx}",
+                    "collection": collection,
+                    "doc_id": doc_id,
+                    "title": info["title"],
+                    "date": info["date"],
+                    "source_type": "pdf",
+                    "location": location,
+                    "text": c.text,
+                    "authors": info["authors"],
+                    "arxiv_id": info["arxiv_id"],
+                })
+        print(f"  {pdf.name}: {len(chunks) - n_before} chunks")
+
+    return chunks

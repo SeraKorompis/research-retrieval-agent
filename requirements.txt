@@ -1,0 +1,7 @@
+pymupdf
+bibtexparser>=2
+chromadb
+rank_bm25
+pyyaml
+python-dotenv
+google-genai

@@ -1,0 +1,7 @@
+collections:
+  - name: papers
+    path: collections/papers
+    private: false
+  - name: my-research
+    path: collections/my-research
+    private: true

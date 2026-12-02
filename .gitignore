@@ -1,0 +1,19 @@
+# secrets
+.env
+
+# vector store / BM25 corpus
+chroma_db/
+chunks.jsonl
+
+# collection contents (fetched/private documents, generated indexes)
+collections/*/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
