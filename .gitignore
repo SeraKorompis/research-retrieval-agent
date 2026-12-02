@@ -4,6 +4,7 @@
 # vector store / BM25 corpus
 chroma_db/
 chunks.jsonl
+references.jsonl
 
 # collection contents (fetched/private documents, generated indexes)
 collections/*/

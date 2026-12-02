@@ -46,15 +46,42 @@ def clean_text(text: str) -> str:
     return text.strip()
 
 
-def extract_pages(pdf_path: Path) -> list[tuple[int, str]]:
-    """Return [(page_number, text), ...] with 1-based page numbers."""
+REFERENCES_HEADING_RE = re.compile(r"^(references|bibliography)\s*[:.]?$", re.IGNORECASE)
+
+
+def extract_pages(pdf_path: Path) -> tuple[list[tuple[int, str]], int]:
+    """Return ([(page_number, text), ...], pages_skipped) with 1-based page numbers.
+
+    Stops at the first page containing a standalone "References" or
+    "Bibliography" line. Text before that heading on the same page is kept;
+    everything from there on (including later pages) is dropped as back matter.
+    """
     pages = []
     with pymupdf.open(pdf_path) as doc:
+        total_pages = doc.page_count
+        last_kept_page = total_pages
         for i, page in enumerate(doc, start=1):
-            text = clean_text(page.get_text())
+            lines = page.get_text().splitlines()
+            cutoff_idx = next(
+                (idx for idx, line in enumerate(lines)
+                 if REFERENCES_HEADING_RE.match(line.strip())),
+                None,
+            )
+            if cutoff_idx is not None:
+                text = clean_text("\n".join(lines[:cutoff_idx]))
+                if len(text) > 50:
+                    pages.append((i, text))
+                    last_kept_page = i
+                else:
+                    last_kept_page = i - 1
+                break
+
+            text = clean_text("\n".join(lines))
             if len(text) > 50:               # skip blank/figure-only pages
                 pages.append((i, text))
-    return pages
+            last_kept_page = i
+
+    return pages, total_pages - last_kept_page
 
 
 def load_pdf_collection(collection_dir: Path, collection: str) -> list[dict]:
@@ -69,7 +96,8 @@ def load_pdf_collection(collection_dir: Path, collection: str) -> list[dict]:
             info = {"title": doc_id, "authors": "Unknown", "date": None, "arxiv_id": None}
 
         n_before = len(chunks)
-        for page_num, page_text in extract_pages(pdf):
+        pages, pages_skipped = extract_pages(pdf)
+        for page_num, page_text in pages:
             location = f"p{page_num}"
             for idx, c in enumerate(chunk_text(page_text)):
                 chunks.append({
@@ -84,6 +112,7 @@ def load_pdf_collection(collection_dir: Path, collection: str) -> list[dict]:
                     "authors": info["authors"],
                     "arxiv_id": info["arxiv_id"],
                 })
-        print(f"  {pdf.name}: {len(chunks) - n_before} chunks")
+        skipped_note = f" ({pages_skipped} pages skipped: references)" if pages_skipped else ""
+        print(f"  {pdf.name}: {len(chunks) - n_before} chunks{skipped_note}")
 
     return chunks
